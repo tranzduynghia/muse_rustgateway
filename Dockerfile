@@ -1,4 +1,4 @@
-# Stage 1: Build binary Rust độc lập (không cần Node.js)
+# Stage 1: Build binary Rust độc lập
 FROM rust:1-slim-bookworm AS builder
 
 WORKDIR /build
@@ -11,7 +11,7 @@ COPY crates ./crates
 
 RUN cargo build --release --bin muse-gateway --bin muse-license-server
 
-# Stage 2: Lấy binary cloudflared chính thức (phiên bản cố định)
+# Stage 2: Lấy binary cloudflared chính thức
 FROM cloudflare/cloudflared:2024.12.2 AS cloudflared
 
 # Stage 3: Runtime image tối ưu cho Render Web Service
@@ -57,7 +57,7 @@ ENV HOSTNAME=0.0.0.0 \
     MUSE_DATA_DIR=/app/data \
     MUSE_CHROME_PATH=/usr/bin/chromium \
     CLOUDFLARED_PATH=/usr/local/bin/cloudflared \
-    MUSE_TUNNEL_AUTO_START=1 \
+    MUSE_TUNNEL_AUTO_START=0 \
     RUST_LOG=muse_gateway=info,tower_http=info
 
 EXPOSE 10000
