@@ -53,13 +53,13 @@ WORKDIR /app
 USER museuser
 
 ENV HOSTNAME=0.0.0.0 \
-    PORT=1412 \
+    PORT=10000 \
     MUSE_DATA_DIR=/app/data \
     MUSE_CHROME_PATH=/usr/bin/chromium \
     CLOUDFLARED_PATH=/usr/local/bin/cloudflared \
     MUSE_TUNNEL_AUTO_START=1 \
     RUST_LOG=muse_gateway=info,tower_http=info
 
-EXPOSE 1412
+EXPOSE 10000
 
 ENTRYPOINT ["/usr/local/bin/muse-gateway"]
