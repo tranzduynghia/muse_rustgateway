@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Muse Gateway Rust — Render Control Panel</title>
+<style>
+:root {
+  --bg: #0b1120;
+  --panel: #111827;
+  --border: #1f2937;
+  --text: #f3f4f6;
+  --muted: #9ca3af;
+  --accent: #38bdf8;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #f87171;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+header { display: flex; justify-content: space-between; align-items: center; padding: 14px 24px; border-bottom: 1px solid var(--border); background: #0f172a; }
+header h1 { margin: 0; font-size: 18px; }
+nav { display: flex; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+nav button { background: transparent; color: var(--muted); border: 1px solid var(--border); padding: 7px 14px; border-radius: 6px; cursor: pointer; font-size: 14px; }
+nav button.active { background: var(--accent); color: #0b1120; font-weight: 600; border-color: var(--accent); }
+main { max-width: 1120px; margin: 20px auto; padding: 0 24px 48px; }
+.tab { display: none; }
+.tab.active { display: block; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 20px; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.card h2, .card h3 { margin: 0 0 10px; font-size: 16px; }
+.stat { font-size: 28px; font-weight: 700; color: var(--accent); }
+label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+input, textarea, select { width: 100%; background: #0f172a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-family: inherit; font-size: 14px; }
+textarea { min-height: 80px; font-family: ui-monospace, monospace; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+button.primary { background: var(--accent); color: #0b1120; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; }
+button.danger { background: var(--err); color: #0b1120; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 600; cursor: pointer; }
+button.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); padding: 7px 12px; border-radius: 6px; cursor: pointer; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+th { color: var(--muted); }
+.badge { padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; }
+.ok { background: #064e3b; color: var(--ok); }
+.err { background: #7f1d1d; color: #fecaca; }
+.warn { background: #78350f; color: #fde68a; }
+pre { background: #020617; border: 1px solid var(--border); padding: 10px; border-radius: 6px; overflow: auto; max-height: 220px; font-size: 12px; color: #cbd5e1; }
+#capturePreview { width: 100%; max-width: 760px; border: 1px solid var(--border); border-radius: 8px; cursor: crosshair; display: block; margin-top: 10px; }
+#toast { position: fixed; bottom: 20px; right: 20px; background: #1e293b; border: 1px solid var(--accent); padding: 10px 16px; border-radius: 8px; display: none; z-index: 99; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Muse Gateway (Rust · Render Web Service)</h1>
+  <span id="healthBadge" class="badge warn">Đang kết nối...</span>
+</header>
+<nav>
+  <button class="active" onclick="showTab('overview', this)">Tổng quan</button>
+  <button onclick="showTab('accounts', this)">Tài khoản &amp; Tự lấy Cookie</button>
+  <button onclick="showTab('tunnel', this)">Cloudflare Tunnel (Tự do)</button>
+  <button onclick="showTab('keys', this)">API Keys</button>
+  <button onclick="showTab('telegram', this)">Telegram &amp; License</button>
+</nav>
+<main>
+  <!-- OVERVIEW -->
+  <section id="tab-overview" class="tab active">
+    <div class="grid">
+      <div class="card"><div class="muted">Tài khoản hoạt động</div><div id="stAccounts" class="stat">0/0</div></div>
+      <div class="card"><div class="muted">API Keys</div><div id="stKeys" class="stat">0</div></div>
+      <div class="card"><div class="muted">Tasks</div><div id="stTasks" class="stat">0</div></div>
+      <div class="card"><div class="muted">Cloudflare Tunnel</div><div id="stTunnel" class="stat">—</div></div>
+    </div>
+    <div class="card">
+      <h3>Thông tin Endpoint OpenAI</h3>
+      <p>Base URL: <code id="baseUrl"></code> <button class="ghost" onclick="copyText(document.getElementById('baseUrl').textContent)">Sao chép</button></p>
+      <p>Chromium CDP: <code id="stBrowser">Đang kiểm tra...</code></p>
+      <p>Public Tunnel URL: <code id="stTunnelUrl">Chưa có</code> <button class="ghost" onclick="copyText(document.getElementById('stTunnelUrl').textContent)">Sao chép</button></p>
+    </div>
+  </section>
+
+  <!-- ACCOUNTS + AUTO COOKIE CAPTURE -->
+  <section id="tab-accounts" class="tab">
+    <div class="card">
+      <h2>Automation tự lấy Cookie mới (CDP Headless trên Render)</h2>
+      <p style="color:var(--muted);font-size:13px;">Mở phiên Chromium trực tiếp tới <code>https://muse.ai/</code>, hỗ trợ điền sẵn email/mật khẩu hoặc thao tác click/gõ trực tiếp qua ảnh chụp màn hình. Khi đăng nhập xong, hệ thống tự trích xuất và lưu cookie mới.</p>
+      <div class="grid">
+        <div><label>Tên tài khoản</label><input id="capName" placeholder="VD: Muse Account 1"></div>
+        <div><label>Proxy riêng (tùy chọn)</label><input id="capProxy" placeholder="http://user:pass@host:port"></div>
+        <div><label>Email đăng nhập (tùy chọn)</label><input id="capEmail" placeholder="email@domain.com"></div>
+        <div><label>Mật khẩu (tùy chọn)</label><input id="capPass" type="password" placeholder="Để trống nếu tự thao tác"></div>
+      </div>
+      <div class="row">
+        <button class="primary" onclick="startCookieCapture()">Bắt đầu lấy Cookie tự động</button>
+        <button class="danger" onclick="cancelCookieCapture()">Hủy phiên hiện tại</button>
+        <span id="capStatus" class="badge warn">Chưa chạy</span>
+      </div>
+      <div id="capRemoteBox" style="display:none;margin-top:14px;">
+        <div class="row">
+          <input id="capTypeText" placeholder="Gõ văn bản / OTP vào ô đang focus trên màn hình..." style="max-width:360px;">
+          <button class="ghost" onclick="sendCaptureType()">Gửi chữ</button>
+          <button class="ghost" onclick="sendCaptureEnter()">Nhấn Enter</button>
+        </div>
+        <img id="capturePreview" alt="Muse CDP Live Preview" onclick="clickCapturePreview(event)">
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Thêm / Cập nhật Cookie thủ công (Raw hoặc J2TEAM JSON)</h3>
+      <div class="grid">
+        <div><label>Tên tài khoản</label><input id="accName" placeholder="Muse Main"></div>
+        <div><label>Proxy (tùy chọn)</label><input id="accProxy" placeholder="socks5://..."></div>
+      </div>
+      <label>Chuỗi Cookie</label>
+      <textarea id="accCookies" placeholder="Dán chuỗi Cookie header hoặc JSON J2TEAM..."></textarea>
+      <div class="row"><button class="primary" onclick="saveAccount()">Lưu tài khoản</button></div>
+    </div>
+
+    <div class="card">
+      <h3>Danh sách tài khoản trong Pool</h3>
+      <table>
+        <thead><tr><th>Tên</th><th>Trạng thái</th><th>Proxy</th><th>Tự làm mới</th><th>Thao tác</th></tr></thead>
+        <tbody id="accountsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- CLOUDFLARE TUNNEL FREE-FORM -->
+  <section id="tab-tunnel" class="tab">
+    <div class="card">
+      <h2>Cấu hình Cloudflare Tunnel tự do (Lắng nghe từ lúc khởi động)</h2>
+      <div class="grid">
+        <div>
+          <label>Chế độ Tunnel</label>
+          <select id="tunMode">
+            <option value="quick">Quick Tunnel (trycloudflare.com miễn phí)</option>
+            <option value="named">Named Tunnel (dùng Token tự do)</option>
+            <option value="custom">Custom Args (nhập tự do tham số)</option>
+          </select>
+        </div>
+        <div><label>Target URL cục bộ</label><input id="tunTarget" placeholder="http://127.0.0.1:1412"></div>
+        <div><label>Public URL tùy chỉnh (tùy chọn)</label><input id="tunPublicUrl" placeholder="https://muse.yourdomain.com"></div>
+      </div>
+      <label>Cloudflare Tunnel Token (nhập tự do, lưu bảo mật và truyền qua biến môi trường)</label>
+      <input id="tunToken" type="password" placeholder="eyJhIjoi...">
+      <label>Tham số bổ sung tự do cho cloudflared (tách argv an toàn, không qua shell)</label>
+      <input id="tunExtraArgs" placeholder="VD: --protocol http2 --edge-ip-version auto">
+      <div class="row">
+        <button class="primary" onclick="startTunnel()">Lưu &amp; Khởi chạy Tunnel</button>
+        <button class="danger" onclick="stopTunnel()">Dừng Tunnel</button>
+      </div>
+      <h3 style="margin-top:18px;">Nhật ký cloudflared trực tiếp</h3>
+      <pre id="tunLogs">Chưa có log.</pre>
+    </div>
+  </section>
+
+  <!-- API KEYS -->
+  <section id="tab-keys" class="tab">
+    <div class="card">
+      <h2>Quản lý API Keys (/v1/*)</h2>
+      <div class="grid">
+        <div><label>Tên Key</label><input id="keyName" placeholder="Cursor / OpenWebUI"></div>
+        <div><label>Giới hạn Model (phân tách dấu phẩy, để trống = tất cả)</label><input id="keyModels" placeholder="muse-chat,muse-image"></div>
+      </div>
+      <div class="row"><button class="primary" onclick="createKey()">Tạo API Key mới</button></div>
+      <table style="margin-top:14px;">
+        <thead><tr><th>Tên</th><th>Key</th><th>Models</th><th>Thao tác</th></tr></thead>
+        <tbody id="keysBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TELEGRAM & LICENSE -->
+  <section id="tab-telegram" class="tab">
+    <div class="card">
+      <h2>Telegram Bot (Mặc định khóa khi chưa nhập Allowed Chats)</h2>
+      <label>Bot Token</label><input id="tgToken" type="password" placeholder="123456:ABC...">
+      <label>Allowed Chat IDs (cách nhau bằng dấu phẩy)</label><input id="tgChats" placeholder="123456789, -100987654321">
+      <div class="row">
+        <button class="primary" onclick="saveTelegram(true)">Bật &amp; Lưu Telegram Bot</button>
+        <button class="danger" onclick="saveTelegram(false)">Tắt Bot</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Bản quyền Ed25519</h2>
+      <p>HWID máy chủ: <code id="licHwid">—</code> | Trạng thái: <span id="licStatus">—</span></p>
+      <label>Nhập License Key (MUSE1....)</label>
+      <input id="licKey" placeholder="MUSE1....">
+      <div class="row"><button class="primary" onclick="activateLicense()">Kích hoạt License</button></div>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+<script>
+let activeCaptureId = null;
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  setTimeout(() => { el.style.display = 'none'; }, 3000);
+}
+
+// Khắc phục lỗi Copy trên HTTP/LAN (có try/catch + fallback execCommand)
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      toast('Đã sao chép!');
+      return;
+    }
+  } catch {}
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand('copy');
+  document.body.removeChild(ta);
+  toast(ok ? 'Đã sao chép!' : 'Không thể sao chép trên trình duyệt này.');
+}
+
+function showTab(name, btn) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  if (btn) btn.classList.add('active');
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+async function refreshAll() {
+  if (document.hidden) return; // Tạm dừng polling khi tab ẩn (fix UX polling nền)
+  try {
+    const ov = await api('/api/overview');
+    document.getElementById('healthBadge').textContent = 'Trực tuyến';
+    document.getElementById('healthBadge').className = 'badge ok';
+    document.getElementById('stAccounts').textContent = `${ov.accounts_active}/${ov.accounts_total}`;
+    document.getElementById('stKeys').textContent = ov.keys_total;
+    document.getElementById('stTasks').textContent = ov.tasks_total;
+    document.getElementById('stBrowser').textContent = ov.browser_detected || 'Chưa phát hiện Chromium';
+    document.getElementById('stTunnel').textContent = ov.tunnel.running ? 'Đang chạy' : 'Đã dừng';
+    document.getElementById('stTunnelUrl').textContent = ov.tunnel.public_url || 'Chưa có';
+    document.getElementById('baseUrl').textContent = location.origin + '/v1';
+    document.getElementById('licHwid').textContent = ov.license.hwid;
+    document.getElementById('licStatus').textContent = ov.license.licensed ? `Hợp lệ (${ov.license.reason})` : `Chưa kích hoạt (${ov.license.reason})`;
+
+    const sess = await api('/api/sessions');
+    const tb = document.getElementById('accountsBody');
+    tb.innerHTML = '';
+    (sess.sessions || []).forEach(s => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${s.name}</td><td><span class="badge ${s.status==='active'?'ok':'err'}">${s.status}</span></td><td>${s.proxy||'Trực tiếp'}</td><td>${s.auto_refresh?'Bật':'Tắt'}</td><td><button class="ghost" onclick="testAccount('${s.id}')">Test</button> <button class="ghost" onclick="refreshCookie('${s.id}')">Làm mới</button> <button class="danger" onclick="delAccount('${s.id}')">Xóa</button></td>`;
+      tb.appendChild(tr);
+    });
+
+    const ks = await api('/api/keys');
+    const kb = document.getElementById('keysBody');
+    kb.innerHTML = '';
+    (ks.keys || []).forEach(k => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${k.name}</td><td><code>${k.key}</code> <button class="ghost" onclick="copyText('${k.key}')">Copy</button></td><td>${(k.allowed_models||[]).join(', ')||'Tất cả'}</td><td><button class="danger" onclick="delKey('${k.id}')">Xóa</button></td>`;
+      kb.appendChild(tr);
+    });
+
+    const tun = await api('/api/tunnel/status');
+    document.getElementById('tunLogs').textContent = (tun.status.recent_logs || []).join('\n') || 'Chưa có log.';
+    if (!document.getElementById('tunTarget').value && tun.config.target_url) {
+      document.getElementById('tunTarget').value = tun.config.target_url;
+    }
+
+    if (activeCaptureId) {
+      const job = await api('/api/cookie-capture/' + activeCaptureId);
+      document.getElementById('capStatus').textContent = `${job.status}: ${job.message}`;
+      if (job.screenshot_b64) {
+        document.getElementById('capRemoteBox').style.display = 'block';
+        document.getElementById('capturePreview').src = 'data:image/jpeg;base64,' + job.screenshot_b64;
+      }
+      if (['captured', 'failed', 'cancelled'].includes(job.status)) {
+        activeCaptureId = null;
+        toast(job.message);
+      }
+    }
+  } catch (e) {
+    document.getElementById('healthBadge').textContent = e.message;
+    document.getElementById('healthBadge').className = 'badge err';
+  }
+}
+
+async function startCookieCapture() {
+  try {
+    const job = await api('/api/cookie-capture', {
+      method: 'POST',
+      body: JSON.stringify({
+        account_name: document.getElementById('capName').value,
+        proxy: document.getElementById('capProxy').value || null,
+        login_email: document.getElementById('capEmail').value || null,
+        login_password: document.getElementById('capPass').value || null
+      })
+    });
+    activeCaptureId = job.id;
+    document.getElementById('capRemoteBox').style.display = 'block';
+    toast('Đã khởi chạy phiên tự lấy Cookie CDP!');
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function cancelCookieCapture() {
+  if (!activeCaptureId) return;
+  await api(`/api/cookie-capture/${activeCaptureId}/cancel`, { method: 'POST' });
+  activeCaptureId = null;
+  toast('Đã hủy phiên lấy cookie.');
+}
+
+async function clickCapturePreview(ev) {
+  if (!activeCaptureId) return;
+  const img = ev.target;
+  const rect = img.getBoundingClientRect();
+  const x = ((ev.clientX - rect.left) / rect.width) * 1280;
+  const y = ((ev.clientY - rect.top) / rect.height) * 800;
+  await api(`/api/cookie-capture/${activeCaptureId}/interact`, {
+    method: 'POST', body: JSON.stringify({ action: 'click', x, y })
+  });
+}
+
+async function sendCaptureType() {
+  if (!activeCaptureId) return;
+  const text = document.getElementById('capTypeText').value;
+  await api(`/api/cookie-capture/${activeCaptureId}/interact`, {
+    method: 'POST', body: JSON.stringify({ action: 'type', text })
+  });
+  document.getElementById('capTypeText').value = '';
+}
+
+async function sendCaptureEnter() {
+  if (!activeCaptureId) return;
+  await api(`/api/cookie-capture/${activeCaptureId}/interact`, {
+    method: 'POST', body: JSON.stringify({ action: 'enter' })
+  });
+}
+
+async function saveAccount() {
+  try {
+    await api('/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('accName').value,
+        proxy: document.getElementById('accProxy').value || null,
+        cookies: document.getElementById('accCookies').value
+      })
+    });
+    document.getElementById('accCookies').value = '';
+    toast('Đã lưu tài khoản!');
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function testAccount(id) {
+  try {
+    const r = await api('/api/sessions/test', { method: 'POST', body: JSON.stringify({ id }) });
+    toast(r.message);
+  } catch (e) { toast(e.message); }
+}
+
+async function refreshCookie(id) {
+  try {
+    const r = await api(`/api/sessions/${id}/refresh`, { method: 'POST' });
+    toast(r.message);
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function delAccount(id) {
+  await api('/api/sessions/' + id, { method: 'DELETE' });
+  toast('Đã xóa tài khoản.');
+  refreshAll();
+}
+
+async function startTunnel() {
+  try {
+    await api('/api/tunnel/start', {
+      method: 'POST',
+      body: JSON.stringify({
+        mode: document.getElementById('tunMode').value,
+        token: document.getElementById('tunToken').value,
+        public_url: document.getElementById('tunPublicUrl').value,
+        target_url: document.getElementById('tunTarget').value,
+        extra_args: document.getElementById('tunExtraArgs').value,
+        auto_restart: true
+      })
+    });
+    toast('Đã khởi chạy Cloudflare Tunnel!');
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function stopTunnel() {
+  await api('/api/tunnel/stop', { method: 'POST' });
+  toast('Đã dừng Tunnel.');
+  refreshAll();
+}
+
+async function createKey() {
+  try {
+    const models = document.getElementById('keyModels').value.split(',').map(s => s.trim()).filter(Boolean);
+    await api('/api/keys', { method: 'POST', body: JSON.stringify({ name: document.getElementById('keyName').value, allowed_models: models }) });
+    toast('Đã tạo API Key!');
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function delKey(id) {
+  await api('/api/keys/' + id, { method: 'DELETE' });
+  refreshAll();
+}
+
+async function saveTelegram(enabled) {
+  try {
+    const chats = document.getElementById('tgChats').value.split(',').map(s => s.trim()).filter(Boolean);
+    await api('/api/telegram', { method: 'POST', body: JSON.stringify({ enabled, token: document.getElementById('tgToken').value || null, allowed_chats: chats }) });
+    toast(enabled ? 'Đã bật Telegram Bot.' : 'Đã tắt Telegram Bot.');
+  } catch (e) { toast(e.message); }
+}
+
+async function activateLicense() {
+  try {
+    await api('/api/license', { method: 'POST', body: JSON.stringify({ key: document.getElementById('licKey').value }) });
+    toast('Kích hoạt thành công!');
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshAll(); });
+refreshAll();
+setInterval(refreshAll, 4000);
+</script>
+</body>
+</html>
